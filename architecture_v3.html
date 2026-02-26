@@ -1,0 +1,1375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<title>Snowflake Cortex Cost Governance Agent — Architecture v3 (LLD v4.0)</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=IBM+Plex+Mono:wght@300;400;500;600&display=swap" rel="stylesheet"/>
+<style>
+:root {
+  --ink:     #0a0c14;
+  --paper:   #0d0f1a;
+  --lift:    #12151f;
+  --glass:   rgba(255,255,255,.03);
+  --rim:     rgba(255,255,255,.07);
+  --rim2:    rgba(255,255,255,.13);
+
+  --ice:   #5ce0ff;
+  --ice2:  #2bb8e0;
+  --snow:  #e8f4ff;
+  --azure: #1a6bff;
+  --steel: #3a7fff;
+
+  --jade:  #00e5a0;
+  --jade2: #00b87a;
+  --mint:  #b8ffe6;
+
+  --gold:  #f5c842;
+  --gold2: #c9962a;
+  --cream: #fff8e0;
+
+  --rose:  #ff5577;
+  --rose2: #c43355;
+  --blush: #ffe0e8;
+
+  --violet: #9b6bff;
+  --violet2:#6b3fd4;
+
+  --mono: 'IBM Plex Mono', monospace;
+  --serif: 'DM Serif Display', serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--ink);
+  color: var(--snow);
+  font-family: var(--mono);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ─── ANIMATED GRID BG ─── */
+body::before {
+  content: '';
+  position: fixed; inset: 0; z-index: 0;
+  background-image:
+    linear-gradient(rgba(92,224,255,.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(92,224,255,.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+  animation: gridDrift 60s linear infinite;
+}
+@keyframes gridDrift {
+  from { background-position: 0 0; }
+  to   { background-position: 48px 48px; }
+}
+
+/* ─── AMBIENT GLOWS ─── */
+.glow-orb {
+  position: fixed; border-radius: 50%;
+  pointer-events: none; z-index: 0;
+  filter: blur(120px); opacity: .12;
+}
+.glow-orb.a { width:600px;height:600px; background:var(--azure); top:-200px; left:-100px; }
+.glow-orb.b { width:400px;height:400px; background:var(--jade);  bottom:0;   right:100px; animation: floatB 12s ease-in-out infinite alternate; }
+.glow-orb.c { width:300px;height:300px; background:var(--gold);  top:40%;    left:50%;   animation: floatC 15s ease-in-out infinite alternate; }
+@keyframes floatB { from{transform:translateY(0)} to{transform:translateY(-60px)} }
+@keyframes floatC { from{transform:translate(0,0)} to{transform:translate(-80px,40px)} }
+
+/* ─── LAYOUT ─── */
+.wrap {
+  position: relative; z-index: 1;
+  max-width: 1460px; margin: 0 auto;
+  padding: 48px 32px 80px;
+}
+
+/* ─── MASTHEAD ─── */
+.masthead {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  border-bottom: 1px solid var(--rim2); padding-bottom: 28px; margin-bottom: 52px;
+  animation: fadeDown .6s ease both;
+}
+@keyframes fadeDown { from{opacity:0;transform:translateY(-20px)} to{opacity:1;transform:none} }
+
+.masthead-left .kicker {
+  font-size: 10px; letter-spacing: 4px; color: var(--ice); text-transform: uppercase;
+  margin-bottom: 12px; display: flex; align-items: center; gap: 8px;
+}
+.kicker::before { content:''; width:32px; height:1px; background:var(--ice); }
+
+.masthead-left h1 {
+  font-family: var(--serif);
+  font-size: clamp(28px, 4vw, 52px);
+  line-height: 1.05; letter-spacing: -.5px;
+  color: #fff;
+}
+.masthead-left h1 em {
+  font-style: italic; color: var(--ice);
+}
+
+.masthead-right {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  padding-bottom: 4px;
+}
+.status-pill {
+  display: flex; align-items: center; gap: 7px;
+  padding: 5px 14px; border-radius: 100px;
+  font-size: 10px; letter-spacing: 2px; text-transform: uppercase;
+  border: 1px solid var(--rim2); background: var(--glass);
+}
+.status-pill .dot { width:6px;height:6px;border-radius:50%; animation: pulse 2s infinite; }
+.status-pill.live .dot { background:var(--jade); box-shadow:0 0 8px var(--jade); }
+.status-pill.live { color: var(--jade); border-color: rgba(0,229,160,.2); }
+.status-pill.info { color: var(--ice); border-color: rgba(92,224,255,.2); }
+.status-pill.info .dot { background:var(--ice); animation:none; }
+@keyframes pulse { 0%,100%{box-shadow:0 0 4px var(--jade)} 50%{box-shadow:0 0 12px var(--jade)} }
+
+/* ─── SECTION LABEL ─── */
+.sec-label {
+  font-size: 9px; letter-spacing: 3px; text-transform: uppercase;
+  color: rgba(255,255,255,.3); margin-bottom: 12px;
+  display: flex; align-items: center; gap: 10px;
+}
+.sec-label::after { content:''; flex:1; height:1px; background:var(--rim); }
+
+/* ─── THE PIPELINE STACK ─── */
+.pipeline { display: flex; flex-direction: column; gap: 4px; }
+
+/* ─── TIER (a horizontal band) ─── */
+.tier {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--rim);
+  background: var(--lift);
+  transition: border-color .25s;
+  animation: riseUp .5s ease both;
+}
+.tier:hover { border-color: var(--rim2); }
+@keyframes riseUp { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:none} }
+.tier:nth-child(1) { animation-delay:.08s }
+.tier:nth-child(2) { animation-delay:.14s }
+.tier:nth-child(3) { animation-delay:.20s }
+.tier:nth-child(4) { animation-delay:.26s }
+.tier:nth-child(5) { animation-delay:.32s }
+.tier:nth-child(6) { animation-delay:.38s }
+
+.tier-spine {
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 6px; padding: 18px 8px;
+  border-right: 1px solid var(--rim);
+  position: relative; overflow: hidden;
+}
+.tier-spine::before {
+  content: ''; position: absolute; inset: 0;
+  opacity: .08;
+}
+.tier.src   .tier-spine::before { background: var(--steel); }
+.tier.ingest .tier-spine::before { background: var(--ice); }
+.tier.evid  .tier-spine::before { background: var(--violet); }
+.tier.brain .tier-spine::before { background: var(--gold); }
+.tier.gov   .tier-spine::before { background: var(--rose); }
+.tier.out   .tier-spine::before { background: var(--jade); }
+
+.spine-num {
+  font-size: 18px; font-weight: 600; opacity: .18;
+  font-family: var(--mono); line-height:1;
+}
+.spine-tag {
+  writing-mode: vertical-lr;
+  transform: rotate(180deg);
+  font-size: 9px; letter-spacing: 3px; text-transform: uppercase;
+  font-family: var(--mono);
+}
+.tier.src    .spine-tag { color: var(--steel); }
+.tier.ingest .spine-tag { color: var(--ice); }
+.tier.evid   .spine-tag { color: var(--violet); }
+.tier.brain  .spine-tag { color: var(--gold); }
+.tier.gov    .spine-tag { color: var(--rose); }
+.tier.out    .spine-tag { color: var(--jade); }
+
+/* ─── TIER BODY ─── */
+.tier-body {
+  padding: 18px 20px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+
+/* ─── MODULE ROW ─── */
+.mod-row {
+  display: flex; align-items: stretch; gap: 10px; flex-wrap: wrap;
+}
+.mod-label {
+  font-size: 9px; letter-spacing: 2px; text-transform: uppercase;
+  color: rgba(255,255,255,.25); margin-bottom: 8px;
+  display: flex; align-items: center; gap: 8px;
+}
+
+/* ─── COMPONENT CARD ─── */
+.card {
+  flex: 0 0 auto;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--rim);
+  background: rgba(255,255,255,.025);
+  display: flex; flex-direction: column; gap: 5px;
+  cursor: default; position: relative; overflow: hidden;
+  transition: transform .18s, border-color .18s, box-shadow .18s, background .18s;
+  min-width: 130px;
+}
+.card::before {
+  content: ''; position: absolute;
+  top: 0; left: 0; right: 0; height: 2px;
+  opacity: 0; transition: opacity .2s;
+}
+.card:hover {
+  transform: translateY(-3px);
+  background: rgba(255,255,255,.05);
+}
+
+/* accent colours */
+.card.ice   { border-color: rgba(92,224,255,.2); }
+.card.ice:hover   { border-color:var(--ice);   box-shadow:0 8px 40px rgba(92,224,255,.15);  }
+.card.ice::before { background: var(--ice); }
+.card.ice:hover::before { opacity:1; }
+
+.card.jade  { border-color: rgba(0,229,160,.2); }
+.card.jade:hover  { border-color:var(--jade);  box-shadow:0 8px 40px rgba(0,229,160,.15);   }
+.card.jade::before { background: var(--jade); }
+.card.jade:hover::before { opacity:1; }
+
+.card.gold  { border-color: rgba(245,200,66,.2); }
+.card.gold:hover  { border-color:var(--gold);  box-shadow:0 8px 40px rgba(245,200,66,.15);  }
+.card.gold::before { background: var(--gold); }
+.card.gold:hover::before { opacity:1; }
+
+.card.rose  { border-color: rgba(255,85,119,.2); }
+.card.rose:hover  { border-color:var(--rose);  box-shadow:0 8px 40px rgba(255,85,119,.15);  }
+.card.rose::before { background: var(--rose); }
+.card.rose:hover::before { opacity:1; }
+
+.card.violet { border-color: rgba(155,107,255,.2); }
+.card.violet:hover { border-color:var(--violet); box-shadow:0 8px 40px rgba(155,107,255,.15); }
+.card.violet::before { background: var(--violet); }
+.card.violet:hover::before { opacity:1; }
+
+.card.steel { border-color: rgba(58,127,255,.2); }
+.card.steel:hover { border-color:var(--steel); box-shadow:0 8px 40px rgba(58,127,255,.15); }
+.card.steel::before { background: var(--steel); }
+.card.steel:hover::before { opacity:1; }
+
+/* card internals */
+.card-ico { font-size: 17px; line-height:1; }
+.card-name {
+  font-size: 11px; font-weight: 600;
+  color: rgba(255,255,255,.9); line-height: 1.3;
+  font-family: var(--mono);
+}
+.card-detail {
+  font-size: 9.5px; color: rgba(255,255,255,.38);
+  line-height: 1.45;
+}
+.card-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.chip {
+  font-size: 8px; letter-spacing: .8px; text-transform: uppercase;
+  padding: 2px 6px; border-radius: 3px;
+  font-family: var(--mono); font-weight: 500;
+}
+.chip.ice    { background:rgba(92,224,255,.1);  color:var(--ice);    border:1px solid rgba(92,224,255,.2); }
+.chip.jade   { background:rgba(0,229,160,.1);   color:var(--jade);   border:1px solid rgba(0,229,160,.2); }
+.chip.gold   { background:rgba(245,200,66,.1);  color:var(--gold);   border:1px solid rgba(245,200,66,.2); }
+.chip.rose   { background:rgba(255,85,119,.1);  color:var(--rose);   border:1px solid rgba(255,85,119,.2); }
+.chip.violet { background:rgba(155,107,255,.1); color:var(--violet); border:1px solid rgba(155,107,255,.2); }
+.chip.steel  { background:rgba(58,127,255,.1);  color:var(--steel);  border:1px solid rgba(58,127,255,.2); }
+.chip.dim    { background:rgba(255,255,255,.05); color:rgba(255,255,255,.35); border:1px solid var(--rim); }
+
+/* module tag in corner */
+.mod-tag {
+  position: absolute; top:7px; right:8px;
+  font-size:8px; color:rgba(255,255,255,.18);
+  font-family:var(--mono); letter-spacing:1px;
+}
+
+/* card dashed = autonomous */
+.card.auto { border-style: dashed; }
+
+/* ─── CONNECTOR ─── */
+.connector {
+  display: flex; align-items: center; justify-content: center;
+  padding-left: 64px; height: 32px; position: relative;
+}
+.connector-line {
+  flex: 1; height: 1px;
+  background: linear-gradient(90deg, transparent 0%, var(--rim2) 15%, var(--rim2) 85%, transparent 100%);
+  position: relative;
+  display: flex; align-items: center; justify-content: center;
+}
+.connector-line::after {
+  content: '▼';
+  position: absolute;
+  right: 24px;
+  color: var(--ice); font-size: 9px;
+  text-shadow: 0 0 10px var(--ice);
+}
+.connector-pill {
+  position: absolute;
+  font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase;
+  color: rgba(255,255,255,.35);
+  background: var(--ink); padding: 3px 12px;
+  border: 1px solid var(--rim); border-radius: 100px;
+  white-space: nowrap; z-index: 1;
+}
+
+/* ─── SNAPSHOT RIBBON ─── */
+.snap-ribbon {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  padding: 10px 14px;
+  border: 1px solid var(--rim); border-radius: 8px;
+  background: rgba(92,224,255,.03);
+}
+.snap-ribbon-label {
+  font-size: 8.5px; letter-spacing: 2px; text-transform: uppercase;
+  color: var(--ice2); margin-right: 6px;
+  white-space: nowrap;
+}
+.snap-name {
+  font-size: 9px; padding: 2px 8px;
+  border-radius: 4px; font-family: var(--mono);
+  border: 1px solid var(--rim); color: rgba(255,255,255,.4);
+  white-space: nowrap;
+}
+.snap-name.new { color:var(--jade2); border-color:rgba(0,229,160,.2); background:rgba(0,229,160,.05); }
+.snap-div { color: var(--rim2); font-size:12px; }
+
+/* ─── TOOL FLAGS BOX ─── */
+.flags-box {
+  display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px;
+}
+.flag {
+  font-size: 8px; padding: 1px 6px; border-radius: 3px;
+  background: rgba(245,200,66,.08); color: var(--gold);
+  border: 1px solid rgba(245,200,66,.15);
+  font-family: var(--mono); letter-spacing: .5px;
+}
+.flag.r { background:rgba(255,85,119,.08); color:var(--rose); border-color:rgba(255,85,119,.2); }
+.flag.g { background:rgba(0,229,160,.08);  color:var(--jade); border-color:rgba(0,229,160,.2); }
+.flag.v { background:rgba(155,107,255,.08);color:var(--violet);border-color:rgba(155,107,255,.2); }
+
+/* ─── SAFETY GATES ─── */
+.gates {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  padding: 8px 12px; border-radius: 8px;
+  border: 1px solid rgba(255,85,119,.2);
+  background: rgba(255,85,119,.04);
+  margin-top: 4px;
+}
+.gate-label { font-size:8.5px; letter-spacing:1.5px; text-transform:uppercase; color:var(--rose); margin-right:4px; }
+.gate {
+  display:flex;align-items:center;gap:5px;
+  font-size:9px; color:rgba(255,255,255,.5);
+  padding:3px 9px; border-radius:100px;
+  border:1px solid rgba(255,255,255,.1);
+}
+.gate .g-num { color:var(--rose); font-weight:600; font-size:9px; }
+
+/* ─── TASK TIMELINE ─── */
+.tl {
+  display: flex; gap:0; overflow: hidden;
+  border-radius: 10px; border: 1px solid var(--rim);
+  margin-top: 6px; background: var(--lift);
+}
+.tl-step {
+  flex: 1; padding: 10px 12px;
+  border-right: 1px solid var(--rim);
+  display: flex; flex-direction: column; gap:3px;
+  transition: background .18s;
+}
+.tl-step:last-child { border-right:none; }
+.tl-step:hover { background: rgba(255,255,255,.03); }
+.tl-time { font-size: 9.5px; color: var(--ice); font-weight:500; }
+.tl-desc { font-size: 9px; color: rgba(255,255,255,.4); line-height:1.5; }
+.tl-step.special .tl-time { color: var(--jade); }
+.tl-dot {
+  width:5px;height:5px;border-radius:50%;
+  background:var(--ice); margin-bottom:3px;
+  box-shadow:0 0 6px var(--ice);
+}
+.tl-step.special .tl-dot { background:var(--jade); box-shadow:0 0 6px var(--jade); }
+
+/* ─── MEDALLION BADGES ─── */
+.med-row { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:6px; }
+.med {
+  font-size:8.5px; padding:2px 8px; border-radius:3px;
+  font-family:var(--mono); letter-spacing:1px;
+  display:flex;align-items:center;gap:4px;
+}
+.med::before { content:'◆'; font-size:6px; }
+.med.b { background:rgba(180,100,30,.12); border:1px solid rgba(180,100,30,.25); color:#d4884a; }
+.med.s { background:rgba(140,160,190,.1);  border:1px solid rgba(140,160,190,.2); color:#a8bcd4; }
+.med.g { background:rgba(200,170,30,.1);   border:1px solid rgba(200,170,30,.2);  color:#d4b840; }
+
+/* ─── SEVERITY ROW ─── */
+.sev-row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.sev {
+  padding:3px 10px; border-radius:100px; font-size:9px; letter-spacing:1px;
+  text-transform:uppercase; font-family:var(--mono);
+}
+.sev.crit { background:rgba(255,85,119,.12); border:1px solid rgba(255,85,119,.3); color:var(--rose); }
+.sev.high { background:rgba(255,140,0,.12);  border:1px solid rgba(255,140,0,.3);  color:#ff9020; }
+.sev.med  { background:rgba(92,224,255,.1);  border:1px solid rgba(92,224,255,.2); color:var(--ice); }
+.sev.low  { background:rgba(0,229,160,.1);   border:1px solid rgba(0,229,160,.2);  color:var(--jade); }
+.sev-arrow { color:rgba(255,255,255,.2); font-size:11px; }
+
+/* ─── LEGEND ─── */
+.legend {
+  display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+  padding: 14px 20px; border-radius: 10px;
+  border: 1px solid var(--rim); background: var(--glass);
+  margin-top: 20px; animation: riseUp .5s .5s ease both;
+}
+.leg-title { font-size:9px; letter-spacing:2px; text-transform:uppercase; color:rgba(255,255,255,.25); width:100%; }
+.leg-item { display:flex; align-items:center; gap:7px; font-size:9.5px; color:rgba(255,255,255,.45); }
+.leg-swatch { width:10px; height:10px; border-radius:2px; }
+
+/* ─── WIDE CARD ─── */
+.card.wide { min-width: 200px; }
+.card.xwide { min-width: 260px; }
+
+/* ─── SECTION GROUPS ─── */
+.group-block {
+  padding:12px 14px; border-radius:10px;
+  border:1px solid var(--rim); background:rgba(255,255,255,.015);
+  display:flex; flex-direction:column; gap:8px;
+}
+
+/* ─── ANIMATED FLOW DOTS ON CONNECTORS ─── */
+.connector-line .flow-dot {
+  position: absolute; width:6px;height:6px;border-radius:50%;
+  background:var(--ice); box-shadow:0 0 8px var(--ice);
+  animation: flowRight 3s linear infinite;
+  top: -2.5px;
+}
+.flow-dot:nth-child(2) { animation-delay: 1s; }
+.flow-dot:nth-child(3) { animation-delay: 2s; }
+@keyframes flowRight {
+  from { left: 10%; opacity:0; }
+  10%  { opacity:1; }
+  90%  { opacity:1; }
+  to   { left: 90%; opacity:0; }
+}
+</style>
+</head>
+<body>
+
+<div class="glow-orb a"></div>
+<div class="glow-orb b"></div>
+<div class="glow-orb c"></div>
+
+<div class="wrap">
+
+  <!-- ─── MASTHEAD ─── -->
+  <div class="masthead">
+    <div class="masthead-left">
+      <div class="kicker">Solution Architecture</div>
+      <h1>Snowflake <em>Cortex</em><br/>Cost Governance Agent</h1>
+    </div>
+    <div class="masthead-right">
+      <div class="status-pill live"><span class="dot"></span>Autonomous · Always-On</div>
+      <div class="status-pill info"><span class="dot"></span>8 Modules · Medallion Architecture</div>
+      <div style="font-size:9.5px;color:rgba(255,255,255,.25);margin-top:4px;">CORTEX_GOVERNANCE_DB &nbsp;|&nbsp; Snowflake Native &nbsp;|&nbsp; <span style="color:var(--jade);opacity:.7;">v4.0</span></div>
+    </div>
+  </div>
+
+  <!-- ─── PIPELINE ─── -->
+  <div style="margin-bottom:24px;padding:12px 18px;border-radius:10px;border:1px solid rgba(0,229,160,.2);background:rgba(0,229,160,.04);display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+    <span style="font-size:9px;letter-spacing:2px;text-transform:uppercase;color:var(--jade);margin-right:4px;">v4.0 Changes Applied</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">02:00/06:00 AM task times ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">4 schemas: METADATA·SNAPSHOTS·AGENT·RECOMMENDATIONS ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">mistral-large2 ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">12 tools (TOOL_BUDGET_UTILISATION) ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">6 snapshot SPs (+ TASK_HISTORY + STREAM_LAG) ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">SP_ROLLBACK_ACTION ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">18 dashboard tiles ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">Key-pair auth + cryptography≥42 ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">TOOL_CONFIDENCE_DASHBOARD → AGENT schema ▲</span>
+    <span style="font-size:9px;color:rgba(255,255,255,.4);padding:2px 8px;border:1px solid var(--rim);border-radius:3px;">Dedup guard on SP_SCORE_ALL ▲</span>
+  </div>
+
+  <div class="sec-label">Data Pipeline &amp; Intelligence Layers</div>
+  <div class="pipeline">
+
+    <!-- ════════════════════════════════════════
+         TIER 0 — DATA SOURCES
+    ════════════════════════════════════════ -->
+    <div class="tier src">
+      <div class="tier-spine">
+        <span class="spine-num">00</span>
+        <span class="spine-tag">Sources</span>
+      </div>
+      <div class="tier-body">
+        <div class="mod-label">Snowflake Account Usage &amp; System Functions — read-only, 45-min lag</div>
+        <div class="mod-row">
+          <div class="card steel">
+            <div class="card-ico">🏭</div>
+            <div class="card-name">WAREHOUSE_<br/>METERING_HISTORY</div>
+            <div class="card-detail">Credits by WH per hour</div>
+            <div class="card-chips"><span class="chip steel">credits</span></div>
+          </div>
+          <div class="card steel">
+            <div class="card-ico">🔍</div>
+            <div class="card-name">QUERY_HISTORY</div>
+            <div class="card-detail">Partitions · spill · cache · exec time</div>
+            <div class="card-chips"><span class="chip steel">query perf</span></div>
+          </div>
+          <div class="card steel">
+            <div class="card-ico">🗄️</div>
+            <div class="card-name">TABLE_STORAGE_<br/>METRICS</div>
+            <div class="card-detail">Active · Time Travel · Fail-safe bytes</div>
+            <div class="card-chips"><span class="chip steel">storage</span></div>
+          </div>
+          <div class="card steel">
+            <div class="card-ico">🌊</div>
+            <div class="card-name">STREAMS &<br/>TASKS views</div>
+            <div class="card-detail">Stale streams · task skip/fail</div>
+            <div class="card-chips"><span class="chip steel">pipeline health</span></div>
+          </div>
+          <div class="card steel">
+            <div class="card-ico">📦</div>
+            <div class="card-name">PIPE_USAGE_<br/>HISTORY</div>
+            <div class="card-detail">Snowpipe credits · files · bytes</div>
+            <div class="card-chips"><span class="chip steel">snowpipe</span></div>
+          </div>
+          <div class="card ice">
+            <div class="card-ico">🔄</div>
+            <div class="card-name">DYNAMIC_TABLE_<br/>REFRESH_HISTORY</div>
+            <div class="card-detail">Refresh outcomes · lag · credits</div>
+            <div class="card-chips"><span class="chip ice">mod 06</span></div>
+          </div>
+          <div class="card ice">
+            <div class="card-ico">⚙️</div>
+            <div class="card-name">AUTO_CLUSTERING_<br/>HISTORY</div>
+            <div class="card-detail">Credits · GB reclustered per table</div>
+            <div class="card-chips"><span class="chip ice">mod 06</span></div>
+          </div>
+          <div class="card ice">
+            <div class="card-ico">📐</div>
+            <div class="card-name">SYSTEM$CLUSTERING_<br/>INFORMATION()</div>
+            <div class="card-detail">Avg depth · overlaps · score</div>
+            <div class="card-chips"><span class="chip ice">weekly</span><span class="chip dim">mod 06</span></div>
+          </div>
+          <div class="card steel">
+            <div class="card-ico">📋</div>
+            <div class="card-name">PIPELINE_REGISTRY</div>
+            <div class="card-detail">Bronze/Silver/Gold layer metadata<br/>Owner · criticality · expected lag</div>
+            <div class="card-chips"><span class="chip steel">mod 01</span><span class="chip dim">METADATA schema</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- connector -->
+    <div class="connector">
+      <div class="connector-line">
+        <div class="flow-dot"></div><div class="flow-dot"></div><div class="flow-dot"></div>
+        <span class="connector-pill">02:00 AM · TASK_DAILY_SNAPSHOT · SP_COLLECT_ALL · 6 MERGE procs</span>
+      </div>
+    </div>
+
+    <!-- ════════════════════════════════════════
+         TIER 1 — INGEST  (Mod 01 + 02 + 06)
+    ════════════════════════════════════════ -->
+    <div class="tier ingest">
+      <div class="tier-spine">
+        <span class="spine-num">L1</span>
+        <span class="spine-tag">Ingest</span>
+      </div>
+      <div class="tier-body">
+
+        <!-- Mod 01 infra -->
+        <div class="mod-label"><span style="color:var(--steel)">▸ MOD 01</span> &nbsp;— Governance Schema Setup · SYSADMIN + SECURITYADMIN</div>
+        <div class="mod-row">
+          <div class="card steel">
+            <span class="mod-tag">01</span>
+            <div class="card-ico">🏗️</div>
+            <div class="card-name">CORTEX_GOVERNANCE_DB</div>
+            <div class="card-detail">4 schemas: METADATA<br/>SNAPSHOTS · AGENT<br/>RECOMMENDATIONS</div>
+            <div class="card-chips"><span class="chip steel">DDL once</span></div>
+          </div>
+          <div class="card steel">
+            <span class="mod-tag">01</span>
+            <div class="card-ico">🔐</div>
+            <div class="card-name">Role Hierarchy</div>
+            <div class="card-detail">READER → AGENT → ADMIN<br/>Least-privilege enforcement</div>
+            <div class="card-chips"><span class="chip steel">SECURITYADMIN</span></div>
+          </div>
+          <div class="card steel">
+            <span class="mod-tag">01</span>
+            <div class="card-ico">📊</div>
+            <div class="card-name">Config Tables</div>
+            <div class="card-detail">WAREHOUSE_POLICY<br/>COST_THRESHOLDS</div>
+            <div class="card-chips"><span class="chip dim">policy store</span></div>
+          </div>
+          <div class="card steel">
+            <span class="mod-tag">01</span>
+            <div class="card-ico">📝</div>
+            <div class="card-name">OBJECT_REGISTRY</div>
+            <div class="card-detail">Bronze/Silver/Gold object<br/>classification · METADATA schema</div>
+            <div class="card-chips"><span class="chip dim">medallion meta</span></div>
+          </div>
+        </div>
+
+        <!-- Mod 02 SPs -->
+        <div class="mod-label" style="margin-top:4px;"><span style="color:var(--ice)">▸ MOD 02</span> &nbsp;— Daily Snapshot Collection · SNAPSHOTS schema</div>
+        <div class="mod-row">
+          <div class="card ice">
+            <span class="mod-tag">02</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_COLLECT_<br/>WH_METERING</div>
+            <div class="card-detail">→ WH_METERING_SNAPSHOT</div>
+            <div class="card-chips"><span class="chip ice">daily MERGE</span></div>
+          </div>
+          <div class="card ice">
+            <span class="mod-tag">02</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_COLLECT_<br/>QUERY_SUMMARY</div>
+            <div class="card-detail">→ QUERY_SUMMARY_SNAPSHOT<br/>p95 · spill · cache aggregated</div>
+            <div class="card-chips"><span class="chip ice">daily MERGE</span></div>
+          </div>
+          <div class="card ice">
+            <span class="mod-tag">02</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_COLLECT_<br/>PIPE_USAGE</div>
+            <div class="card-detail">→ PIPE_USAGE_SNAPSHOT</div>
+            <div class="card-chips"><span class="chip ice">daily MERGE</span></div>
+          </div>
+          <div class="card ice">
+            <span class="mod-tag">02</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_COLLECT_<br/>STORAGE</div>
+            <div class="card-detail">→ STORAGE_SNAPSHOT<br/>TT + fail-safe per table</div>
+            <div class="card-chips"><span class="chip ice">daily MERGE</span></div>
+          </div>
+          <div class="card ice">
+            <span class="mod-tag">02</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_COLLECT_<br/>TASK_HISTORY</div>
+            <div class="card-detail">→ TASK_HISTORY_SNAPSHOT<br/>skip/fail rates · credits aggregated</div>
+            <div class="card-chips"><span class="chip jade">new v4.0 ▲</span></div>
+          </div>
+          <div class="card ice">
+            <span class="mod-tag">02</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_COLLECT_<br/>STREAM_LAG</div>
+            <div class="card-detail">→ STREAM_LAG_SNAPSHOT<br/>stale · orphaned · consumer lag</div>
+            <div class="card-chips"><span class="chip jade">new v4.0 ▲</span></div>
+          </div>
+          <div class="card ice wide">
+            <span class="mod-tag">02</span>
+            <div class="card-ico">🕐</div>
+            <div class="card-name">TASK_DAILY_SNAPSHOT</div>
+            <div class="card-detail">CRON 02:00 AM CT · root of task chain<br/>Calls SP_COLLECT_ALL · 6 MERGE procs · QUERY_TAG set ▲</div>
+            <div class="card-chips"><span class="chip ice">task root</span><span class="chip dim">RESUME</span></div>
+          </div>
+        </div>
+
+        <!-- Mod 06 collection -->
+        <div class="mod-label" style="margin-top:4px;"><span style="color:var(--jade)">▸ MOD 06</span> &nbsp;— Extended Collection · chained AFTER TASK_DAILY_SNAPSHOT + independent weekly</div>
+        <div class="mod-row">
+          <div class="card jade">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">🔄</div>
+            <div class="card-name">SP_COLLECT_DT_REFRESH</div>
+            <div class="card-detail">→ DT_REFRESH_SNAPSHOT<br/>→ DT_DEFINITION_SNAPSHOT<br/>fail/skip/lag/credits/rows</div>
+            <div class="card-chips"><span class="chip jade">TASK_COLLECT_DT_REFRESH</span></div>
+          </div>
+          <div class="card jade">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">🗜️</div>
+            <div class="card-name">SP_COLLECT_<br/>CLUSTERING_DETAIL</div>
+            <div class="card-detail">→ AUTO_CLUSTERING_DETAIL_SNAPSHOT<br/>credit_per_gb_reclustered derived</div>
+            <div class="card-chips"><span class="chip jade">TASK_COLLECT_CLUSTERING</span></div>
+          </div>
+          <div class="card jade" style="border-style:dashed;">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">📅</div>
+            <div class="card-name">TASK_WEEKLY_<br/>CLUSTERING_SCAN</div>
+            <div class="card-detail">SYSTEM$CLUSTERING_INFO() on Silver+Gold<br/>→ CLUSTERING_STATE_SNAPSHOT<br/>depth · overlaps · clustering_score</div>
+            <div class="card-chips"><span class="chip jade">Sunday 4AM CT</span><span class="chip dim">independent CRON</span></div>
+          </div>
+        </div>
+
+        <!-- Snapshot store ribbon -->
+        <div class="snap-ribbon">
+          <span class="snap-ribbon-label">Snapshot Store (11 tables)</span>
+          <span class="snap-name">WH_METERING</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name">QUERY_SUMMARY</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name">STORAGE</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name">PIPE_USAGE</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name">TASK_HISTORY</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name">STREAM_LAG</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name">CLUSTERING</span>
+          <span class="snap-div" style="color:var(--jade2); opacity:.6;">│</span>
+          <span class="snap-name new">DT_REFRESH</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name new">DT_DEFINITION</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name new">CLUSTERING_STATE</span>
+          <span class="snap-div">·</span>
+          <span class="snap-name new">AUTO_CLUSTERING_DETAIL</span>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- connector -->
+    <div class="connector">
+      <div class="connector-line">
+        <div class="flow-dot"></div><div class="flow-dot"></div><div class="flow-dot"></div>
+        <span class="connector-pill">Pre-computed analytical views · AGENT schema · 12 tools total</span>
+      </div>
+    </div>
+
+    <!-- ════════════════════════════════════════
+         TIER 2 — EVIDENCE  (Mod 03 + 06 views)
+    ════════════════════════════════════════ -->
+    <div class="tier evid">
+      <div class="tier-spine">
+        <span class="spine-num">L2</span>
+        <span class="spine-tag">Evidence</span>
+      </div>
+      <div class="tier-body">
+
+        <div class="mod-label"><span style="color:var(--violet)">▸ MOD 03</span> &nbsp;— Core Tool Views · Tools 01–08 + Tool 12 · AGENT schema</div>
+        <div class="mod-row">
+          <div class="card violet">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">🏗️</div>
+            <div class="card-name">TOOL_WH_EFFICIENCY</div>
+            <div class="card-detail">Tool 01</div>
+            <div class="card-chips">
+              <span class="chip violet">OVERSIZED</span>
+              <span class="chip violet">IDLE</span>
+              <span class="chip violet">SPILLING</span>
+            </div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">💾</div>
+            <div class="card-name">TOOL_STORAGE_WASTE</div>
+            <div class="card-detail">Tool 02</div>
+            <div class="card-chips">
+              <span class="chip violet">BRONZE_EXCESS_TT</span>
+              <span class="chip violet">HIGH_FAILSAFE</span>
+            </div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">🌊</div>
+            <div class="card-name">TOOL_STREAM_HEALTH</div>
+            <div class="card-detail">Tool 03</div>
+            <div class="card-chips">
+              <span class="chip violet">STALE</span>
+              <span class="chip violet">ORPHANED</span>
+            </div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">⏱️</div>
+            <div class="card-name">TOOL_TASK_EFFICIENCY</div>
+            <div class="card-detail">Tool 04</div>
+            <div class="card-chips">
+              <span class="chip violet">OVER_SCHEDULED</span>
+              <span class="chip violet">HIGH_FAILURE</span>
+            </div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">🔬</div>
+            <div class="card-name">TOOL_PARTITION_PRUNING</div>
+            <div class="card-detail">Tool 05 · scan ratio %</div>
+            <div class="card-chips">
+              <span class="chip violet">POOR_PRUNING</span>
+            </div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">📈</div>
+            <div class="card-name">TOOL_CREDIT_TREND</div>
+            <div class="card-detail">Tool 06 · 30d rolling</div>
+            <div class="card-chips">
+              <span class="chip dim">7d avg</span>
+            </div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">🚰</div>
+            <div class="card-name">TOOL_PIPE_EFFICIENCY</div>
+            <div class="card-detail">Tool 07 · credits/file</div>
+            <div class="card-chips">
+              <span class="chip violet">BATCH_CANDIDATE</span>
+            </div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">📊</div>
+            <div class="card-name">TOOL_EXECUTIVE_SUMMARY</div>
+            <div class="card-detail">Tool 08 · daily KPI</div>
+            <div class="card-chips">
+              <span class="chip dim">briefing</span>
+            </div>
+          </div>
+          <div class="card violet" style="border-color:rgba(0,229,160,.25);">
+            <span class="mod-tag">03</span>
+            <div class="card-ico">💰</div>
+            <div class="card-name">TOOL_BUDGET_<br/>UTILISATION</div>
+            <div class="card-detail">Tool 12 · per-WH MTD spend<br/>vs monthly_budget_credits cap<br/>Status: WITHIN_BUDGET / AT_RISK / OVER_BUDGET</div>
+            <div class="card-chips">
+              <span class="chip jade">new v4.0 ▲</span>
+              <span class="chip dim">AGENT schema</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mod 06 tool views -->
+        <div class="mod-label" style="margin-top:6px;"><span style="color:var(--jade)">▸ MOD 06</span> &nbsp;— Extended Tool Views · Tools 09–11 · 4-way joins · remediation SQL hints</div>
+        <div class="mod-row">
+          <div class="card jade xwide">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">🔄</div>
+            <div class="card-name">TOOL_DYNAMIC_TABLE_EFFICIENCY</div>
+            <div class="card-detail">Tool 09 · 7d window · DT_REFRESH_SNAPSHOT + PIPELINE_REGISTRY</div>
+            <div class="flags-box">
+              <span class="flag r">HIGH_FAILURE &gt;30%</span>
+              <span class="flag">OVER_REFRESHED skip&gt;60%</span>
+              <span class="flag r">LOW_ROI cr&gt;20 + rows&lt;1k</span>
+              <span class="flag">LAG_BREACH &gt;2× expected</span>
+              <span class="flag r">HIGH_COST cr&gt;50</span>
+            </div>
+          </div>
+          <div class="card jade xwide">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">🗜️</div>
+            <div class="card-name">TOOL_CLUSTERING_EFFECTIVENESS</div>
+            <div class="card-detail">Tool 10 · credit/GB ratio · 4-way join with QUERY_SUMMARY</div>
+            <div class="flags-box">
+              <span class="flag">CLUSTERING_WASTE scan&lt;30%</span>
+              <span class="flag r">VOLATILE_TABLE &gt;50% GB/day</span>
+              <span class="flag r">INEFFICIENT_KEY cr/GB&gt;2.0</span>
+              <span class="flag r">BRONZE_CLUSTERING</span>
+              <span class="flag g">MISSING_CLUSTERING</span>
+            </div>
+          </div>
+          <div class="card jade wide">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">🕸️</div>
+            <div class="card-name">TOOL_DT_DEPENDENCY_COST</div>
+            <div class="card-detail">Tool 11 · DAG cost map<br/>credits/node · upstream chain analysis</div>
+            <div class="flags-box">
+              <span class="flag">EXPENSIVE_NODE</span>
+              <span class="flag">INTERMITTENT</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- connector -->
+    <div class="connector">
+      <div class="connector-line">
+        <div class="flow-dot"></div><div class="flow-dot"></div><div class="flow-dot"></div>
+        <span class="connector-pill">06:00 AM · 12 tool outputs → JSON serialized → Cortex LLM</span>
+      </div>
+    </div>
+
+    <!-- ════════════════════════════════════════
+         TIER 3 — REASONING  (Mod 05)
+    ════════════════════════════════════════ -->
+    <div class="tier brain">
+      <div class="tier-spine">
+        <span class="spine-num">L3</span>
+        <span class="spine-tag">Reasoning</span>
+      </div>
+      <div class="tier-body">
+
+        <div class="mod-label"><span style="color:var(--gold)">▸ MOD 05</span> &nbsp;— Cortex Agent Definition · SP_RUN_AGENT_CYCLE (Snowpark Python) · AGENT schema</div>
+        <div class="mod-row">
+          <div class="card gold xwide">
+            <span class="mod-tag">05</span>
+            <div class="card-ico">🧠</div>
+            <div class="card-name">Cortex LLM</div>
+            <div class="card-detail">mistral-large2 via Cortex (instruction-tuned ▲)<br/>System prompt + tool schemas in AGENT_CONFIG<br/>Returns structured JSON · parameterized bindings ▲ (SQL injection fix)<br/>Each rec includes <strong style="color:var(--gold)">initial_confidence_hint</strong> (VERY_HIGH/HIGH/MEDIUM/LOW) ★</div>
+            <div class="card-chips">
+              <span class="chip gold">medallion-aware</span>
+              <span class="chip gold">cross-layer reasoning</span>
+              <span class="chip gold">mod 08 ★</span>
+            </div>
+          </div>
+          <div class="card gold">
+            <span class="mod-tag">05</span>
+            <div class="card-ico">📝</div>
+            <div class="card-name">AGENT_CONFIG</div>
+            <div class="card-detail">System prompt · tool defs Mod 05<br/>Roles · risk thresholds<br/>+ CONFIDENCE_SCORING_CONTEXT ★</div>
+            <div class="card-chips"><span class="chip dim">config store</span><span class="chip gold">mod 08 ★</span></div>
+          </div>
+          <div class="card jade">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">🔧</div>
+            <div class="card-name">Tool Defs Mod 06</div>
+            <div class="card-detail">3 additive registrations<br/>TOOL_DEFINITIONS_MODULE6<br/>MERGE INTO — non-destructive</div>
+            <div class="card-chips"><span class="chip jade">tools 09–11</span></div>
+          </div>
+          <div class="card gold">
+            <span class="mod-tag">05</span>
+            <div class="card-ico">🕐</div>
+            <div class="card-name">TASK_RUN_AGENT</div>
+            <div class="card-detail">06:00 AM CT · fires SP_RUN_AGENT_CYCLE<br/>Runs after snapshot tasks complete · QUERY_TAG set ▲</div>
+            <div class="card-chips"><span class="chip gold">daily</span></div>
+          </div>
+        </div>
+
+        <!-- Severity flow -->
+        <div style="padding:10px 14px;border:1px solid rgba(245,200,66,.15);border-radius:8px;background:rgba(245,200,66,.03);">
+          <div class="mod-label" style="margin-bottom:8px;">LLM Output → Severity Classification</div>
+          <div class="sev-row">
+            <div class="med b">BRONZE</div>
+            <div class="med s">SILVER</div>
+            <div class="med g">GOLD</div>
+            <span style="color:rgba(255,255,255,.2);font-size:11px;margin:0 8px;">→</span>
+            <span class="sev crit">CRITICAL</span>
+            <span class="sev-arrow">→</span>
+            <span class="sev high">HIGH — human approval</span>
+            <span class="sev-arrow">→</span>
+            <span class="sev med">MEDIUM — review</span>
+            <span class="sev-arrow">→</span>
+            <span class="sev low">LOW — auto-apply ✓</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- connector -->
+    <div class="connector">
+      <div class="connector-line">
+        <div class="flow-dot"></div><div class="flow-dot"></div><div class="flow-dot"></div>
+        <span class="connector-pill">SP_UPSERT_RECOMMENDATION · SP_SCORE_SINGLE_RECOMMENDATION (inline ★) · 4-gate safety check ★</span>
+      </div>
+    </div>
+
+    <!-- ════════════════════════════════════════
+         TIER 4 — GOVERNANCE  (Mod 04 + 06 SPs)
+    ════════════════════════════════════════ -->
+    <div class="tier gov">
+      <div class="tier-spine">
+        <span class="spine-num">L4</span>
+        <span class="spine-tag">Governance</span>
+      </div>
+      <div class="tier-body">
+
+        <div class="mod-label"><span style="color:var(--rose)">▸ MOD 04</span> &nbsp;— Recommendations Engine · RECOMMENDATIONS schema</div>
+        <div class="mod-row">
+          <div class="card rose xwide">
+            <span class="mod-tag">04</span>
+            <div class="card-ico">📋</div>
+            <div class="card-name">COST_RECOMMENDATIONS</div>
+            <div class="card-detail">Central finding store · UUID PK<br/>OPEN → APPROVED → IN_PROGRESS → APPLIED | DISMISSED | ROLLED_BACK ▲<br/>layer · category · severity · auto_applicable · risk_level</div>
+            <div class="card-chips">
+              <span class="chip rose">8 categories</span>
+              <span class="chip dim">clustered by layer+status+date</span>
+            </div>
+          </div>
+          <div class="card rose wide">
+            <span class="mod-tag">04</span>
+            <div class="card-ico">📜</div>
+            <div class="card-name">AGENT_AUDIT_LOG</div>
+            <div class="card-detail">Append-only · 90d retention<br/>before_state + after_state VARIANT<br/>Every tool call, action, error logged<br/>+ ACTION_ROLLED_BACK event_type ▲<br/>All agent SPs: QUERY_TAG set ▲</div>
+            <div class="card-chips">
+              <span class="chip rose">immutable</span>
+            </div>
+          </div>
+          <div class="card rose">
+            <span class="mod-tag">04</span>
+            <div class="card-ico">🔔</div>
+            <div class="card-name">NOTIFICATION_QUEUE</div>
+            <div class="card-detail">PENDING → SENT | FAILED<br/>Slack · Teams · Email · Snowsight</div>
+            <div class="card-chips"><span class="chip dim">retry</span></div>
+          </div>
+          <div class="card rose wide">
+            <span class="mod-tag">04</span>
+            <div class="card-ico">🔐</div>
+            <div class="card-name">SP_APPLY_ACTION</div>
+            <div class="card-detail">Executes approved DDL/DML autonomously</div>
+            <div class="gates">
+              <span class="gate-label">Safety Gates</span>
+              <span class="gate"><span class="g-num">1</span> status = APPROVED</span>
+              <span class="gate"><span class="g-num">2</span> auto_applicable = TRUE</span>
+              <span class="gate"><span class="g-num">3</span> risk_level = LOW</span>
+              <span class="gate" style="border-color:rgba(155,107,255,.35);color:var(--violet);"><span class="g-num" style="color:var(--violet);">4★</span> confidence_score ≥ 65</span>
+            </div>
+          </div>
+          <div class="card rose wide" style="border-color:rgba(0,229,160,.25);">
+            <span class="mod-tag">04</span>
+            <div class="card-ico">↩️</div>
+            <div class="card-name">SP_ROLLBACK_ACTION</div>
+            <div class="card-detail">New v4.0 ▲ · Reverses applied actions<br/>Supports: SUSPEND RECLUSTER + ALTER TARGET LAG<br/>Reads before_state from AGENT_AUDIT_LOG<br/>Writes ACTION_ROLLED_BACK event · sets status=ROLLED_BACK<br/>CLI: --rollback-rec &lt;rec_id&gt;</div>
+            <div class="card-chips">
+              <span class="chip jade">new v4.0 ▲</span>
+              <span class="chip dim">reversible only</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mod 06 SPs -->
+        <div class="mod-label" style="margin-top:6px;"><span style="color:var(--jade)">▸ MOD 06</span> &nbsp;— Recommendation &amp; Autonomous Remediation SPs</div>
+        <div class="mod-row">
+          <div class="card jade wide">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">🤖</div>
+            <div class="card-name">SP_RECOMMEND_DYNAMIC_TABLES</div>
+            <div class="card-detail">Iterates top 25 findings from Tool 09<br/>HIGH: cr&gt;50 · MEDIUM: cr&gt;20<br/>auto_applicable: OVER_REFRESHED + est_saving&lt;30cr</div>
+            <div class="card-chips">
+              <span class="chip jade">DYNAMIC_TABLE category</span>
+            </div>
+          </div>
+          <div class="card jade wide">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">🤖</div>
+            <div class="card-name">SP_RECOMMEND_CLUSTERING</div>
+            <div class="card-detail">Iterates top 25 findings from Tool 10<br/>HIGH: cr&gt;40 · MEDIUM: cr&gt;15<br/>VOLATILE_TABLE → risk_level = MEDIUM<br/>auto_applicable: BRONZE_CLUSTERING + saving&lt;20cr</div>
+            <div class="card-chips">
+              <span class="chip jade">CLUSTERING category</span>
+            </div>
+          </div>
+          <div class="card jade auto">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_SUSPEND_CLUSTERING</div>
+            <div class="card-detail">ALTER TABLE … SUSPEND RECLUSTER<br/>Captures before_state · fully reversible<br/>Logs SUCCESS/FAILED to audit</div>
+            <div class="card-chips">
+              <span class="chip jade">autonomous</span>
+              <span class="chip dim">low risk</span>
+            </div>
+          </div>
+          <div class="card jade auto">
+            <span class="mod-tag">06</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_ALTER_DT_TARGET_LAG</div>
+            <div class="card-detail">Reads old_lag from DYNAMIC_TABLES view<br/>ALTER DYNAMIC TABLE … SET TARGET LAG<br/>before_state JSON for rollback reference</div>
+            <div class="card-chips">
+              <span class="chip jade">autonomous</span>
+              <span class="chip dim">reversible</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mod 08 confidence scoring -->
+        <div class="mod-label" style="margin-top:6px;"><span style="color:var(--violet)">▸ MOD 08</span> &nbsp;— Confidence Scoring Engine · RECOMMENDATIONS + AGENT schemas · zero new data collection ★</div>
+
+        <!-- Scoring objects row 1: dimension views + composite -->
+        <div class="mod-row">
+          <div class="card violet wide">
+            <span class="mod-tag">08</span>
+            <div class="card-ico">📐</div>
+            <div class="card-name">V_SCORE_D1–D5<br/>+ V_CONFIDENCE_COMPOSITE</div>
+            <div class="card-detail">5 dimension views · each 0–20 pts<br/>D1 Evidence Depth · D2 Signal Consistency<br/>D3 Magnitude · D4 Historical Accuracy · D5 Freshness<br/>Composite: sum D1–D5 = 0–100</div>
+            <div class="card-chips">
+              <span class="chip violet">AGENT schema</span>
+              <span class="chip dim">read-only</span>
+            </div>
+          </div>
+          <div class="card violet xwide">
+            <span class="mod-tag">08</span>
+            <div class="card-ico">📊</div>
+            <div class="card-name">RECOMMENDATION_CONFIDENCE</div>
+            <div class="card-detail">Append-only · one row per rec per day<br/>d1–d5 scores · confidence_score (0–100)<br/>confidence_band · limiting_dimension<br/>score_trend · recommended_action_hint<br/>Clustered by (scored_at::DATE, confidence_band)</div>
+            <div class="card-chips">
+              <span class="chip violet">RECOMMENDATIONS schema</span>
+              <span class="chip dim">90d retention</span>
+            </div>
+          </div>
+          <div class="card violet wide">
+            <span class="mod-tag">08</span>
+            <div class="card-ico">🔭</div>
+            <div class="card-name">TOOL_CONFIDENCE_<br/>DASHBOARD</div>
+            <div class="card-detail">Public view · latest score per rec<br/>QUALIFY ROW_NUMBER join to COST_RECS<br/>Ordered by confidence_score DESC<br/>Feeds Tiles 15–16 + --confidence CLI</div>
+            <div class="card-chips">
+              <span class="chip violet">AGENT schema ▲</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Confidence band reference -->
+        <div style="padding:10px 14px;border:1px solid rgba(155,107,255,.2);border-radius:8px;background:rgba(155,107,255,.04);margin-top:0;">
+          <div class="mod-label" style="margin-bottom:8px;">Confidence Bands (score → autonomous eligibility)</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span style="font-size:9.5px;padding:3px 10px;border-radius:100px;background:rgba(0,229,160,.1);border:1px solid rgba(0,229,160,.3);color:var(--jade);">🟢 VERY_HIGH ≥80 · auto-apply eligible</span>
+            <span style="font-size:9px;color:rgba(255,255,255,.2);">→</span>
+            <span style="font-size:9.5px;padding:3px 10px;border-radius:100px;background:rgba(245,200,66,.1);border:1px solid rgba(245,200,66,.3);color:var(--gold);">🟡 HIGH 65–79 · auto-apply eligible</span>
+            <span style="font-size:9px;color:rgba(255,255,255,.2);">→</span>
+            <span style="font-size:9.5px;padding:3px 10px;border-radius:100px;background:rgba(255,140,0,.1);border:1px solid rgba(255,140,0,.3);color:#ff9020;">🟠 MEDIUM 45–64 · manual review</span>
+            <span style="font-size:9px;color:rgba(255,255,255,.2);">→</span>
+            <span style="font-size:9.5px;padding:3px 10px;border-radius:100px;background:rgba(255,85,119,.1);border:1px solid rgba(255,85,119,.3);color:var(--rose);">🔴 LOW 25–44 · do not auto-apply</span>
+            <span style="font-size:9px;color:rgba(255,255,255,.2);">→</span>
+            <span style="font-size:9.5px;padding:3px 10px;border-radius:100px;background:rgba(255,255,255,.05);border:1px solid var(--rim);color:rgba(255,255,255,.4);">⚪ INSUFFICIENT_DATA &lt;25</span>
+            <span style="font-size:9px;color:rgba(255,255,255,.2);">→</span>
+            <span style="font-size:9.5px;padding:3px 10px;border-radius:100px;background:rgba(255,255,255,.04);border:1px solid var(--rim);color:rgba(255,255,255,.3);">⚫ NOT_SCORED (unscored yet)</span>
+          </div>
+        </div>
+
+        <!-- Scoring SPs + task row -->
+        <div class="mod-row">
+          <div class="card violet wide">
+            <span class="mod-tag">08</span>
+            <div class="card-ico">⚙️</div>
+            <div class="card-name">SP_SCORE_ALL_<br/>RECOMMENDATIONS</div>
+            <div class="card-detail">Iterates V_CONFIDENCE_COMPOSITE<br/>Builds rationale + action_hint strings<br/>Computes score_trend vs prior day<br/>Inserts into RECOMMENDATION_CONFIDENCE<br/><span style="color:var(--jade);font-size:8.5px;">Dedup guard ▲: skips rec_id already scored today</span></div>
+            <div class="card-chips"><span class="chip violet">called by task</span><span class="chip dim">--score-now</span></div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">08</span>
+            <div class="card-ico">⚡</div>
+            <div class="card-name">SP_SCORE_SINGLE_<br/>RECOMMENDATION</div>
+            <div class="card-detail">Inline scoring at upsert time<br/>Called by SP_UPSERT_RECOMMENDATION<br/>Immediate score before batch task fires</div>
+            <div class="card-chips"><span class="chip violet">inline</span></div>
+          </div>
+          <div class="card violet">
+            <span class="mod-tag">08</span>
+            <div class="card-ico">🔒</div>
+            <div class="card-name">SP_CHECK_<br/>CONFIDENCE_GATE</div>
+            <div class="card-detail">Returns BOOLEAN<br/>Queries latest RECOMMENDATION_CONFIDENCE<br/>TRUE only if confidence_score ≥ 65<br/>Called by SP_APPLY_ACTION as Gate 4</div>
+            <div class="card-chips"><span class="chip violet">Gate 4</span><span class="chip rose">blocks LOW band</span></div>
+          </div>
+          <div class="card violet auto">
+            <span class="mod-tag">08</span>
+            <div class="card-ico">🕐</div>
+            <div class="card-name">TASK_SCORE_<br/>RECOMMENDATIONS</div>
+            <div class="card-detail">AFTER TASK_RUN_AGENT (~06:03 AM CT)<br/>Calls SP_SCORE_ALL with current run_id<br/>RESUMED automatically at deploy time</div>
+            <div class="card-chips"><span class="chip violet">daily chained</span><span class="chip dim">AFTER agent task</span></div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- connector -->
+    <div class="connector">
+      <div class="connector-line">
+        <div class="flow-dot"></div><div class="flow-dot"></div><div class="flow-dot"></div>
+        <span class="connector-pill">06:04 AM · Python orchestrator + Snowsight queries</span>
+      </div>
+    </div>
+
+    <!-- ════════════════════════════════════════
+         TIER 5 — DELIVERY  (Mod 05 Python + 07)
+    ════════════════════════════════════════ -->
+    <div class="tier out">
+      <div class="tier-spine">
+        <span class="spine-num">L5</span>
+        <span class="spine-tag">Delivery</span>
+      </div>
+      <div class="tier-body">
+
+        <div class="mod-label"><span style="color:var(--jade)">▸ MOD 05</span> &nbsp;— Python Orchestrator · agent_orchestrator.py · external runner</div>
+        <div class="mod-row">
+          <div class="card jade">
+            <span class="mod-tag">05</span>
+            <div class="card-ico">🔌</div>
+            <div class="card-name">SnowflakeClient</div>
+            <div class="card-detail">Connection · query · proc invoke<br/>Key-pair auth ▲: RSA private key<br/>SF_PRIVATE_KEY_PATH (prod)<br/>Password fallback: dev/testing</div>
+            <div class="card-chips"><span class="chip jade">new v4.0 ▲</span><span class="chip dim">cryptography≥42</span></div>
+          </div>
+          <div class="card jade">
+            <span class="mod-tag">05</span>
+            <div class="card-ico">🏃</div>
+            <div class="card-name">CostAgentRunner</div>
+            <div class="card-detail">--run-cycle · --dry-run · --report<br/>--apply-approved · --all (cycle+score+apply+notify)<br/>--confidence ★ · --score-now ★ · --budget-check ▲ · --rollback-rec ▲<br/>get_confidence_scores() ★ · get_confidence_band_summary() ★<br/>trigger_confidence_scoring() ★ · check_confidence_gate() ★<br/>get_budget_status() ▲ · rollback_action(rec_id) ▲<br/><span style="color:var(--rose);font-size:8.5px;">[GATE4_SKIP] pre-check before SP_APPLY_ACTION ★</span></div>
+            <div class="card-chips"><span class="chip jade">CLI argparse</span><span class="chip violet">mod 08 ★</span></div>
+          </div>
+          <div class="card jade">
+            <span class="mod-tag">05</span>
+            <div class="card-ico">📣</div>
+            <div class="card-name">NotificationService</div>
+            <div class="card-detail">Slack Block Kit · Teams Adaptive Card<br/>🟢🟡🟠🔴 band emoji + score per top rec ★<br/>Band counts in digest (Very High / Low) ★<br/>Teams: Very High / High / Low fact rows ★<br/>send_budget_alert() ▲ · budget status in digest</div>
+            <div class="card-chips"><span class="chip jade">webhook POST</span><span class="chip violet">mod 08 ★</span></div>
+          </div>
+          <div class="card jade">
+            <span class="mod-tag">05</span>
+            <div class="card-ico">📋</div>
+            <div class="card-name">ReportPrinter</div>
+            <div class="card-detail">print_recommendations() · Score/Band/Limiting Factor cols ★<br/>print_confidence_detail() ★ — full D1–D5 breakdown table<br/>print_confidence_band_summary() ★ — band totals</div>
+            <div class="card-chips"><span class="chip dim">tabulate lib</span><span class="chip violet">mod 08 ★</span></div>
+          </div>
+          <div class="card jade">
+            <span class="mod-tag">05</span>
+            <div class="card-ico">⚙️</div>
+            <div class="card-name">.env / requirements</div>
+            <div class="card-detail">SF_PRIVATE_KEY_PATH + PASSPHRASE ▲ (prod)<br/>SF_PASSWORD (dev) · CORTEX_MODEL=mistral-large2 ▲<br/>cryptography≥42.0.0 ▲ · python-dotenv · tabulate</div>
+            <div class="card-chips"><span class="chip dim">env.template</span><span class="chip jade">v4.0 ▲</span></div>
+          </div>
+        </div>
+
+        <div class="mod-label" style="margin-top:6px;"><span style="color:var(--ice)">▸ MOD 07</span> &nbsp;— Snowsight Dashboard · 18 tiles ▲ · COST_GOVERNANCE_READER role</div>
+        <div class="mod-row" style="flex-wrap:wrap; gap:6px;">
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">KPI Headline</div>
+            <div class="card-detail">Scorecard</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Credit Trend 30d</div>
+            <div class="card-detail">Line chart</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Rec by Severity</div>
+            <div class="card-detail">Donut</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Rec by Category</div>
+            <div class="card-detail">Bar</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">WH Efficiency</div>
+            <div class="card-detail">Table</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Storage Waste</div>
+            <div class="card-detail">Top 10</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Stream Health</div>
+            <div class="card-detail">Table</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Task Scheduling</div>
+            <div class="card-detail">Table</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Partition Pruning</div>
+            <div class="card-detail">Heatmap</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Audit Log</div>
+            <div class="card-detail">30d actions</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Rec Lifecycle</div>
+            <div class="card-detail">Funnel</div>
+          </div>
+          <div class="card ice" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Pipe Efficiency</div>
+            <div class="card-detail">Table</div>
+          </div>
+          <div class="card jade" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">DT Efficiency ✦</div>
+            <div class="card-detail">Tile 13 · Mod 06</div>
+          </div>
+          <div class="card jade" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Clustering ROI ✦</div>
+            <div class="card-detail">Tile 14 · Mod 06</div>
+          </div>
+          <div class="card violet" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Confidence Dist. ★</div>
+            <div class="card-detail">Tile 15 · band donut</div>
+          </div>
+          <div class="card violet" style="min-width:auto;padding:8px 10px;">
+            <div class="card-name" style="font-size:10px;">Confidence Scorecard ★</div>
+            <div class="card-detail">Tile 16 · D1–D5 table<br/>TOOL_CONFIDENCE_DASHBOARD (AGENT schema ▲)</div>
+          </div>
+          <div class="card jade" style="min-width:auto;padding:8px 10px;border-color:rgba(0,229,160,.35);">
+            <div class="card-name" style="font-size:10px;">Budget Utilisation ▲</div>
+            <div class="card-detail">Tile 17 · MTD vs cap<br/>WITHIN / AT_RISK / OVER</div>
+          </div>
+          <div class="card jade" style="min-width:auto;padding:8px 10px;border-color:rgba(0,229,160,.35);">
+            <div class="card-name" style="font-size:10px;">Rollback-Eligible ▲</div>
+            <div class="card-detail">Tile 18 · applied actions<br/>reversible via --rollback-rec</div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </div><!-- /pipeline -->
+
+  <!-- ─── DAILY CYCLE TIMELINE ─── -->
+  <div class="sec-label" style="margin-top:28px;">Automated Daily Execution Cycle</div>
+  <div class="tl">
+    <div class="tl-step">
+      <div class="tl-dot"></div>
+      <div class="tl-time">02:00 AM CT</div>
+      <div class="tl-desc">TASK_DAILY_SNAPSHOT fires<br/>SP_COLLECT_ALL runs — 6 MERGE procs · ACCOUNT_USAGE pulls · QUERY_TAG set ▲</div>
+    </div>
+    <div class="tl-step special">
+      <div class="tl-dot"></div>
+      <div class="tl-time">02:00+ (parallel)</div>
+      <div class="tl-desc">TASK_COLLECT_DT_REFRESH &amp; TASK_COLLECT_CLUSTERING run AFTER root task — parallel chains</div>
+    </div>
+    <div class="tl-step">
+      <div class="tl-dot"></div>
+      <div class="tl-time">06:00 AM CT</div>
+      <div class="tl-desc">TASK_RUN_AGENT fires SP_RUN_AGENT_CYCLE — queries all 12 TOOL_* views in parallel · QUERY_TAG set ▲</div>
+    </div>
+    <div class="tl-step">
+      <div class="tl-dot"></div>
+      <div class="tl-time">06:01 AM CT</div>
+      <div class="tl-desc">Cortex LLM (mistral-large2 ▲) ingests JSON evidence → returns structured recommendations · initial_confidence_hint per rec</div>
+    </div>
+    <div class="tl-step">
+      <div class="tl-dot"></div>
+      <div class="tl-time">06:02 AM CT</div>
+      <div class="tl-desc">SP_UPSERT_RECOMMENDATION persists findings · SP_SCORE_SINGLE_RECOMMENDATION called inline ★ · LOW+auto → SP_APPLY_ACTION (4-gate ★)</div>
+    </div>
+    <div class="tl-step special">
+      <div class="tl-dot"></div>
+      <div class="tl-time">06:03 AM CT ★</div>
+      <div class="tl-desc">TASK_SCORE_RECOMMENDATIONS fires → SP_SCORE_ALL_RECOMMENDATIONS computes D1–D5 for all OPEN/APPROVED recs · writes score_trend · Gate 4 scores refreshed · dedup guard ▲</div>
+    </div>
+    <div class="tl-step">
+      <div class="tl-dot"></div>
+      <div class="tl-time">06:04 AM CT</div>
+      <div class="tl-desc">Python orchestrator POSTs Slack (🟢🟡🟠🔴 band emoji + score per rec + budget alert ▲) + Teams (confidence fact rows ★)</div>
+    </div>
+    <div class="tl-step special">
+      <div class="tl-dot"></div>
+      <div class="tl-time">Sunday 4AM CT</div>
+      <div class="tl-desc">TASK_WEEKLY_CLUSTERING_SCAN — SYSTEM$CLUSTERING_INFORMATION() deep scan on Silver &amp; Gold tables</div>
+    </div>
+  </div>
+
+  <!-- ─── LEGEND ─── -->
+  <div class="legend">
+    <div class="leg-title">Module Colour Legend</div>
+    <div class="leg-item"><div class="leg-swatch" style="background:var(--steel)"></div>Mod 01 — Schema Setup</div>
+    <div class="leg-item"><div class="leg-swatch" style="background:var(--ice)"></div>Mod 02 — Snapshot Collection</div>
+    <div class="leg-item"><div class="leg-swatch" style="background:var(--violet)"></div>Mod 03 — Agent Tool Views (01–08)</div>
+    <div class="leg-item"><div class="leg-swatch" style="background:var(--rose)"></div>Mod 04 — Recommendations Engine</div>
+    <div class="leg-item"><div class="leg-swatch" style="background:var(--gold)"></div>Mod 05 — Cortex Agent + Python</div>
+    <div class="leg-item"><div class="leg-swatch" style="background:var(--jade)"></div>Mod 06 — DT &amp; Clustering</div>
+    <div class="leg-item"><div class="leg-swatch" style="background:var(--ice2)"></div>Mod 07 — Snowsight Dashboard (18 tiles ▲)</div>
+    <div class="leg-item"><div class="leg-swatch" style="background:var(--violet)"></div>Mod 08 — Confidence Scoring Engine ★</div>
+    <div style="width:100%;border-top:1px solid var(--rim);padding-top:10px;display:flex;gap:20px;flex-wrap:wrap;">
+      <div class="leg-item"><span style="font-size:11px;border:1px dashed rgba(0,229,160,.4);padding:0 6px;border-radius:3px;color:var(--jade)">dashed</span>&nbsp;Autonomous action — agent-executed without human approval</div>
+      <div class="leg-item" style="color:var(--jade)">● Snap names in green = new Module 06 tables</div>
+      <div class="leg-item">Flags = recommendation_flag values emitted by tool views</div>
+    </div>
+    <div style="width:100%;border-top:1px solid var(--rim);padding-top:10px;">
+      <div style="font-size:9px;letter-spacing:2px;text-transform:uppercase;color:rgba(255,255,255,.25);margin-bottom:8px;">Confidence Bands (Module 08) ★</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <div class="leg-item">🟢 VERY_HIGH ≥80 — Gate 4 eligible, safe to auto-apply</div>
+        <div class="leg-item">🟡 HIGH 65–79 — Gate 4 eligible, review SQL before approving</div>
+        <div class="leg-item">🟠 MEDIUM 45–64 — manual review, check recommended_action_hint</div>
+        <div class="leg-item">🔴 LOW 25–44 — do NOT auto-apply, investigate limiting_dimension</div>
+        <div class="leg-item">⚪ INSUFFICIENT_DATA &lt;25 — await ≥3 days snapshot history</div>
+        <div class="leg-item">⚫ NOT_SCORED — unscored; run --score-now to populate</div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /wrap -->
+</body>
+</html>

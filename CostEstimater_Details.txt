@@ -1,0 +1,92 @@
+## Production Cost Estimate — Snowflake Cortex Cost Governance Agent
+
+### 1. Cortex LLM Cost (the main variable)
+
+Per the official Snowflake Service Consumption Table (effective Nov 2025), **mistral-large2** costs **1.00 credit per million input tokens** and **3.00 credits per million output tokens**.
+
+**Estimating your token usage per daily cycle:**
+
+Your agent calls 12 tools, serializes all their outputs into a JSON payload, and sends it to the LLM once per day via `SP_RUN_AGENT_CYCLE`. Here's a realistic token estimate:
+
+| Component | Est. Tokens | Notes |
+|---|---|---|
+| System prompt (AGENT_CONFIG + CONFIDENCE_SCORING_CONTEXT) | ~3,000 | Fixed per run |
+| 12 tool outputs serialized to JSON | ~8,000–20,000 | Depends on WH/table count |
+| LLM output (recommendations array) | ~2,000–5,000 | 10–20 recs × ~200 tokens each |
+| **Daily total** | **~13,000–28,000 tokens** | |
+
+At **20,000 tokens/day** (mid estimate):
+- Input ~15,000 tokens × 1.00 cr/M = **0.015 credits**
+- Output ~5,000 tokens × 3.00 cr/M = **0.015 credits**
+- **~0.03 Cortex credits/day → ~0.9 credits/month**
+
+At a standard **$3/credit** price: **~$2.70/month** for the LLM itself. Even at 3× that (large, busy environment): **under $10/month** for Cortex LLM.
+
+> ⚠️ The token count scales with how many warehouses, tables, streams, and tasks are in your environment. A large account with 50+ warehouses could push tool output to 50,000+ tokens/day, but still less than $15/month.
+
+---
+
+### 2. Warehouse Compute Cost
+
+This is likely your **dominant cost**, not the LLM. The agent uses `COST_GOVERNANCE_WH` (an XS warehouse is sufficient per the LLD):
+
+| Task | Frequency | Approx. Runtime | XS Credits/hr |
+|---|---|---|---|
+| TASK_DAILY_SNAPSHOT (6 SPs) | Daily | ~5–10 min | 1 cr/hr → ~0.1–0.2 cr/run |
+| TASK_COLLECT_DT_REFRESH + CLUSTERING | Daily | ~3–5 min | ~0.05–0.1 cr/run |
+| TASK_RUN_AGENT_CYCLE (12 tools + LLM) | Daily | ~5–10 min | ~0.1–0.2 cr/run |
+| TASK_SCORE_RECOMMENDATIONS | Daily | ~2–3 min | ~0.03–0.05 cr/run |
+| TASK_WEEKLY_CLUSTERING_SCAN | Weekly | ~10–20 min | ~0.15–0.3 cr/run |
+
+**Total warehouse credits: ~0.3–0.6 credits/day → ~9–18 credits/month**
+
+At $3/credit: **~$27–$54/month** in warehouse compute.
+
+---
+
+### 3. Storage Cost
+
+All governance objects live in `CORTEX_GOVERNANCE_DB`. With 11 snapshot tables retaining 14–90 days of data:
+- Estimated 1–5 GB of governance data
+- At ~$23/TB/month: **less than $0.12/month** — negligible.
+
+---
+
+### 4. Full Monthly Cost Summary
+
+| Cost Component | Low Estimate | High Estimate |
+|---|---|---|
+| **Cortex LLM (mistral-large2)** | $2 | $15 |
+| **Warehouse compute (XS WH)** | $27 | $55 |
+| **Storage (governance tables)** | <$1 | <$1 |
+| **Python orchestrator** | $0 (external) | $0 |
+| **Total** | **~$30/month** | **~$70/month** |
+
+---
+
+### 5. Key Cost Levers to Watch
+
+**What could push costs up:**
+- Running a **larger warehouse** (S or M) — unnecessary per Snowflake's own guidance, Snowflake recommends no larger than MEDIUM for Cortex AI functions, as larger warehouses don't increase performance.
+- Very large environments (100+ warehouses, thousands of streams/tasks) expanding tool output tokens significantly
+- Unlike warehouses with native resource monitors, Cortex AI has no built-in cost controls or alerts — so if the agent is accidentally run in a loop or re-triggered, costs can spike. Worth adding a resource monitor on `COST_GOVERNANCE_WH`.
+
+**Built-in cost controls in your LLD (good news):**
+- `TOOL_BUDGET_UTILISATION` (Tool 12) already monitors per-WH MTD spend vs caps — you can configure `COST_THRESHOLDS.budget_utilisation_pct` to alert before overspend
+- QUERY_TAG is set on all agent SPs, so you can query `CORTEX_FUNCTIONS_USAGE_HISTORY` and warehouse metering filtered by that tag for precise attribution
+- The agent runs once daily, not continuously — this is the single biggest cost-control factor
+
+**Monitor with:**
+```sql
+SELECT * FROM SNOWFLAKE.ACCOUNT_USAGE.METERING_DAILY_HISTORY
+WHERE SERVICE_TYPE = 'AI_SERVICES';
+
+SELECT * FROM SNOWFLAKE.ACCOUNT_USAGE.CORTEX_FUNCTIONS_USAGE_HISTORY
+WHERE QUERY_TAG LIKE '%COST_GOVERNANCE%';
+```
+
+---
+
+### Bottom Line
+
+For a typical production Snowflake account, expect **$30–$70/month all-in**, with warehouse compute being ~80% of that cost and the Cortex LLM itself being very cheap at mistral-large2's pricing. This is extremely cost-effective relative to the credit savings the agent is designed to recover — the LLD estimates 25–40% recoverable spend within 90 days, which at any meaningful Snowflake spend would dwarf the agent's own operating cost.

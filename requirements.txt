@@ -1,0 +1,26 @@
+# =============================================================================
+# Snowflake Cortex Cost Governance Agent — Python Dependencies
+# Python >= 3.11 required
+# Install: pip install -r requirements.txt
+# =============================================================================
+
+# Snowflake native connectivity — session management, query execution,
+# stored procedure invocation, ACCOUNT_USAGE queries
+snowflake-connector-python>=3.12.0
+
+# Snowpark Python — used by SP_RUN_AGENT_CYCLE for in-Snowflake
+# Cortex LLM calls and agent orchestration logic
+snowflake-snowpark-python>=1.22.0
+
+# HTTP client — Slack Block Kit and MS Teams Adaptive Card webhook POSTs
+requests>=2.32.0
+
+# Environment variable loading — reads .env for credentials and config
+python-dotenv>=1.0.1
+
+# CLI tabulated reporting — ReportPrinter class formats recommendations
+tabulate>=0.9.0
+
+# Key-pair authentication — required for production service accounts.
+# Used by SnowflakeClient when SF_PRIVATE_KEY_PATH is configured.
+cryptography>=42.0.0
